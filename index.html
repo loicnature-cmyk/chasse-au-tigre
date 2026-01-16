@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Chasse au Moustique Tigre</title>
+    <!-- Tailwind CSS pour l'interface -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Bangers&family=Roboto:wght@400;700&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #2d3748;
+            font-family: 'Roboto', sans-serif;
+            touch-action: none; /* Empêche le zoom sur mobile */
+            user-select: none;
+        }
+
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            cursor: crosshair;
+            z-index: 1;
+        }
+
+        .ui-layer {
+            position: absolute;
+            z-index: 10;
+            pointer-events: none; /* Laisse passer les clics vers le canvas sauf sur les boutons */
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .hud {
+            padding: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.3);
+        }
+
+        .title-font {
+            font-family: 'Bangers', cursive;
+            letter-spacing: 1px;
+        }
+
+        .btn {
+            pointer-events: auto;
+            transition: transform 0.1s;
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+
+        /* Animation de la barre de sang */
+        .blood-bar-container {
+            width: 200px;
+            height: 20px;
+            background: rgba(0,0,0,0.5);
+            border-radius: 10px;
+            overflow: hidden;
+            border: 2px solid white;
+        }
+        .blood-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #4ade80 0%, #ef4444 100%);
+            width: 0%;
+            transition: width 0.3s ease-out;
+        }
+
+        /* Écran de démarrage/fin */
+        .modal {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.85);
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+            overflow-y: auto; /* Allow scrolling if content is tall */
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* Trap Button Cooldown */
+        .trap-btn {
+            position: relative;
+            overflow: hidden;
+            background: #ffffff; 
+            border-color: #000000;
+        }
+        .trap-fill {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background-color: rgba(30, 144, 255, 0.4); /* Bleu clair remplissage */
+            transition: height 0.1s linear;
+            z-index: 0;
+        }
+        
+        /* Vortex effect container */
+        #vortexLayer {
+            position: absolute;
+            pointer-events: none;
+            width: 100%;
+            height: 100%;
+            z-index: 5;
+            display: none;
+            justify-content: center;
+            align-items: flex-end;
+            padding-bottom: 100px;
+            opacity: 0.6;
+        }
+        
+        .spin-vortex {
+            width: 600px;
+            height: 600px;
+            background: radial-gradient(circle, rgba(255,255,255,0) 0%, rgba(200,200,200,0.1) 40%, rgba(255,255,255,0.4) 100%);
+            border-radius: 50%;
+            animation: spin 0.5s linear infinite;
+        }
+        
+        @keyframes spin {
+            from { transform: rotate(0deg) scale(0); opacity: 0; }
+            50% { opacity: 1; }
+            to { transform: rotate(360deg) scale(1.5); opacity: 0; }
+        }
+
+        /* AI Content Box */
+        .ai-box {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 12px;
+            padding: 1rem;
+            margin-top: 1rem;
+            max-width: 400px;
+            width: 90%;
+            text-align: left;
+            font-size: 0.9rem;
+            color: #bfdbfe;
+            min-height: 60px;
+            display: none;
+            white-space: pre-wrap; /* Preserve line breaks for letters */
+        }
+        .ai-loading {
+            animation: pulse 1.5s infinite;
+            text-align: center;
+            display: block;
+        }
+        @keyframes pulse {
+            0% { opacity: 0.5; }
+            50% { opacity: 1; }
+            100% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Canvas du Jeu -->
+    <canvas id="gameCanvas"></canvas>
+    
+    <!-- Effet visuel vortex -->
+    <div id="vortexLayer"><div class="spin-vortex"></div></div>
+
+    <!-- Interface Utilisateur (HUD) -->
+    <div id="uiLayer" class="ui-layer hidden">
+        <div class="hud w-full">
+            <div class="text-gray-800">
+                <div class="text-2xl title-font text-red-600 drop-shadow-sm">SCORE</div>
+                <div id="scoreDisplay" class="text-4xl font-bold">0</div>
+            </div>
+            
+            <div class="flex flex-col items-end">
+                <div class="text-gray-800 text-lg font-bold mb-1 drop-shadow-sm">Niveau d'irritation</div>
+                <div class="blood-bar-container">
+                    <div id="irritationBar" class="blood-bar"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bouton Piège (Bas de l'écran) -->
+        <div class="w-full flex justify-center pb-8 pointer-events-auto">
+            <button id="trapBtn" class="btn trap-btn border-4 rounded-full w-28 h-28 flex items-center justify-center shadow-lg disabled:opacity-50 disabled:cursor-not-allowed group bg-white p-1 overflow-hidden relative">
+                <div class="absolute inset-0 trap-fill" id="trapFill"></div>
+                <div id="trapIcon" class="w-full h-full flex items-center justify-center transition-transform duration-700 z-10">
+                    <!-- Image du Piège (Photo fournie) -->
+                    <img src="image_724f82.png" 
+                         alt="Piège Biogents" 
+                         class="w-full h-full object-cover rounded-full"
+                         onerror="this.style.display='none'; this.parentElement.innerHTML='<span class=\'text-xs font-bold text-black\'>BIOGENTS</span>'">
+                </div>
+            </button>
+        </div>
+    </div>
+
+    <!-- Écran de démarrage -->
+    <div id="startScreen" class="modal">
+        <div class="text-center p-6 max-w-md w-full flex flex-col items-center">
+            <h1 class="text-6xl text-red-500 title-font mb-4 drop-shadow-lg">CHASSE AU TIGRE</h1>
+            <p class="text-gray-300 mb-6 text-lg">
+                Les moustiques tigres cherchent un endroit où piquer !<br><br>
+                🦟 <span class="text-white font-bold">Tapez</span> pour écraser.<br>
+                🦓 Les <span class="text-white font-bold">Tigres</span> sont rapides.<br>
+                🌀 Utilisez le piège <span class="text-blue-300 font-bold">Biogents</span> pour nettoyer la zone !
+            </p>
+            
+            <button id="startBtn" class="btn bg-red-600 hover:bg-red-700 text-white font-bold py-4 px-8 rounded-full text-2xl shadow-[0_0_20px_rgba(220,38,38,0.6)] animate-pulse mb-4">
+                COMMENCER
+            </button>
+
+            <!-- Gemini Feature 1: Start Screen Tip -->
+            <button id="tipBtn" class="btn bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-2 px-4 rounded-full shadow-lg flex items-center gap-2">
+                <span>✨</span> Conseil d'Expert ARS
+            </button>
+            <div id="tipBox" class="ai-box"></div>
+        </div>
+    </div>
+
+    <!-- Écran de fin -->
+    <div id="gameOverScreen" class="modal hidden">
+        <div class="text-center p-6 w-full flex flex-col items-center max-w-md">
+            <h2 class="text-5xl text-white title-font mb-2">ÇA GRATTE !</h2>
+            <p class="text-xl text-gray-400 mb-2">Vous avez trop de piqûres.</p>
+            
+            <!-- Statistiques Score -->
+            <div class="flex flex-row w-full gap-2 mb-4">
+                <div class="bg-gray-800 p-4 rounded-xl border border-gray-600 flex-1">
+                    <p class="text-gray-400 text-xs uppercase">Score</p>
+                    <p id="finalScore" class="text-4xl font-bold text-yellow-400 title-font">0</p>
+                </div>
+                <div class="bg-blue-900 p-4 rounded-xl border border-blue-600 flex-1 flex flex-col justify-center">
+                    <p class="text-blue-300 text-xs uppercase">Tigres Éliminés</p>
+                    <p id="tigerCountDisplay" class="text-4xl font-bold text-white title-font">0</p>
+                </div>
+            </div>
+
+            <!-- Impact Écologique (Éducatif) -->
+            <div class="bg-green-900/80 p-4 rounded-xl mb-4 border border-green-500 w-full shadow-lg">
+                <p class="text-green-300 text-sm font-bold uppercase tracking-wider mb-1">Impact Préventif</p>
+                <div class="flex items-baseline justify-center gap-2">
+                    <span id="eggsAvoided" class="text-5xl font-bold text-white title-font">0</span>
+                    <span class="text-green-100 font-medium">Œufs évités !</span>
+                </div>
+                <p class="text-green-200/80 text-xs mt-2 italic border-t border-green-700/50 pt-2">
+                    Saviez-vous qu'une femelle pond environ <strong class="text-white">750 œufs</strong> dans sa vie ?<br>
+                    (5 pontes de ~150 œufs chacune)
+                </p>
+            </div>
+
+            <!-- Shop Link -->
+            <a href="https://eu-shop.biogents.com/fr" target="_blank" class="btn bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-full shadow-lg flex items-center gap-2 mb-4 no-underline transform hover:scale-105 transition-transform">
+                <span>🛒</span> Acheter un piège Biogents
+            </a>
+
+            <button id="restartBtn" class="btn bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-8 rounded-full text-xl shadow-lg mt-2">
+                RÉESSAYER
+            </button>
+        </div>
+    </div>
+
+    <div id="aiContentBox" class="hidden"></div>
+
+    <script>
+        /**
+         * GEMINI API CONFIGURATION
+         */
+        const apiKey = ""; // API Key injected by environment
+        
+        async function callGemini(prompt) {
+            if (!apiKey) {
+                console.warn("API Key manquante");
+                // Message modifié pour éviter la mention technique de la clé
+                return "L'expert de l'ARS est injoignable pour le moment, mais n'oubliez pas de vider les coupelles d'eau !";
+            }
+
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }]
+            };
+
+            // Exponential backoff logic
+            const delays = [1000, 2000, 4000, 8000, 16000];
+            
+            for (let i = 0; i < delays.length; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        if (response.status === 429) {
+                            await new Promise(resolve => setTimeout(resolve, delays[i]));
+                            continue;
+                        }
+                        throw new Error(`Erreur API: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    return data.candidates?.[0]?.content?.parts?.[0]?.text || "Pas de réponse.";
+                } catch (error) {
+                    console.error("Erreur Gemini:", error);
+                    if (i === delays.length - 1) return "L'expert de l'ARS est indisponible (Erreur de connexion).";
+                    await new Promise(resolve => setTimeout(resolve, delays[i]));
+                }
+            }
+        }
+
+        /**
+         * AI FEATURE: Daily Tip
+         */
+        async function getAiTip() {
+            const tipBox = document.getElementById('tipBox');
+            const btn = document.getElementById('tipBtn');
+            
+            btn.disabled = true;
+            tipBox.style.display = 'block';
+            tipBox.innerHTML = '<span class="ai-loading">L\'expert de l\'ARS réfléchit...</span>';
+            
+            // Prompt modifié pour adopter la persona de l'ARS
+            const prompt = "Agis comme un expert de l'ARS (Agence Régionale de Santé). Donne-moi un conseil unique, court (max 2 phrases) et peu connu pour éviter la prolifération des moustiques tigres dans un jardin. Sois pédagogique et institutionnel. Réponds en français.";
+            
+            const text = await callGemini(prompt);
+            
+            // Ajout du lien vers le site de l'ARS
+            const arsLink = '<br><a href="https://www.auvergne-rhone-alpes.ars.sante.fr/moustique-tigre-comment-sen-debarrasser" target="_blank" class="text-blue-300 underline text-sm mt-2 block hover:text-blue-100 font-bold">En savoir plus sur le site de l\'ARS</a>';
+            
+            tipBox.innerHTML = text + arsLink;
+            btn.disabled = false;
+        }
+
+        /**
+         * CONFIGURATION & VARIABLES GLOBALES
+         */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const uiLayer = document.getElementById('uiLayer');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const finalScoreDisplay = document.getElementById('finalScore');
+        const tigerCountDisplay = document.getElementById('tigerCountDisplay');
+        const eggsAvoidedDisplay = document.getElementById('eggsAvoided');
+        const irritationBar = document.getElementById('irritationBar');
+        const trapBtn = document.getElementById('trapBtn');
+        const trapFill = document.getElementById('trapFill');
+        const trapIcon = document.getElementById('trapIcon');
+        const vortexLayer = document.getElementById('vortexLayer');
+
+        // AI Buttons
+        document.getElementById('tipBtn').addEventListener('click', getAiTip);
+
+        // Game State
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        let tigerCount = 0; // Compteur spécifique pour les tigres
+        let irritation = 0; // 0 to 100
+        const MAX_IRRITATION = 100;
+        let lastTime = 0;
+        let spawnTimer = 0;
+        let difficultyMultiplier = 1;
+        
+        // Trap Mechanic
+        let trapCooldown = 0;
+        const TRAP_MAX_COOLDOWN = 12000;
+        let trapActive = false;
+
+        // Entities
+        let mosquitoes = [];
+        let particles = [];
+        let suckedMosquitoes = [];
+        let biteMarks = [];
+
+        /**
+         * GESTION DE LA TAILLE DU CANVAS
+         */
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        /**
+         * CLASSES (Particle, Splat, SuckedMosquito, Mosquito, BiteMark)
+         */
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 5 + 2;
+                this.speedX = (Math.random() - 0.5) * 4;
+                this.speedY = (Math.random() - 0.5) * 4;
+                this.color = color;
+                this.life = 1.0; 
+                this.decay = Math.random() * 0.02 + 0.01;
+            }
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.life -= this.decay;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        class Splat {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.angle = Math.random() * Math.PI * 2;
+                this.scale = 0;
+                this.maxScale = Math.random() * 0.5 + 0.8;
+                this.life = 100; 
+            }
+            update() {
+                if (this.scale < this.maxScale) this.scale += 0.2;
+                this.life--;
+            }
+            draw(ctx) {
+                if (this.life <= 0) return;
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.scale(this.scale, this.scale);
+                ctx.globalAlpha = Math.min(1, this.life / 20);
+                
+                ctx.fillStyle = '#8a0a0a'; 
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                for (let i = 0; i < 7; i++) {
+                    let angle = (i / 7) * Math.PI * 2;
+                    let r = 15 + Math.random() * 15;
+                    ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        class SuckedMosquito {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                this.size = type === 'tiger' ? 25 : 20;
+                this.targetX = canvas.width / 2;
+                this.targetY = canvas.height - 50; 
+                this.rotation = 0;
+                this.speed = 20; 
+            }
+            update() {
+                const angle = Math.atan2(this.targetY - this.y, this.targetX - this.x);
+                this.x += Math.cos(angle) * this.speed;
+                this.y += Math.sin(angle) * this.speed;
+                this.rotation += 0.5;
+                this.size *= 0.9; 
+                const dist = Math.hypot(this.x - this.targetX, this.y - this.targetY);
+                return dist > 30 && this.size > 1; 
+            }
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                ctx.scale(this.size/20, this.size/20); 
+                ctx.fillStyle = this.type === 'tiger' ? '#000' : '#5D4037';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 8, 20, 0, 0, Math.PI * 2);
+                ctx.fill();
+                if(this.type === 'tiger') {
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(-5, -5, 10, 2);
+                    ctx.fillRect(-5, 5, 10, 2);
+                }
+                ctx.restore();
+            }
+        }
+
+        class Mosquito {
+            constructor(type) {
+                const edge = Math.floor(Math.random() * 4); 
+                if (edge === 0) { this.x = Math.random() * canvas.width; this.y = -50; }
+                else if (edge === 1) { this.x = canvas.width + 50; this.y = Math.random() * canvas.height; }
+                else if (edge === 2) { this.x = Math.random() * canvas.width; this.y = canvas.height + 50; }
+                else { this.x = -50; this.y = Math.random() * canvas.height; }
+
+                this.type = type; 
+                this.size = type === 'tiger' ? 25 : 20; 
+                
+                const speedBase = type === 'tiger' ? 3.5 : 1.5;
+                this.speed = speedBase * (1 + Math.random() * 0.5) * difficultyMultiplier;
+                
+                this.targetX = Math.random() * (canvas.width - 100) + 50;
+                this.targetY = Math.random() * (canvas.height - 100) + 50;
+
+                this.angle = Math.atan2(this.targetY - this.y, this.targetX - this.x);
+                this.wobble = Math.random() * 100;
+                
+                this.biteTimer = type === 'tiger' ? 150 : 300; 
+                this.isBiting = false;
+            }
+
+            update() {
+                if (this.isBiting) {
+                    this.biteTimer--;
+                    if (this.biteTimer <= 0) {
+                        playSound('bite');
+                        createBiteMark(this.x, this.y);
+                        triggerIrritation(this.type === 'tiger' ? 15 : 5);
+                        return false; 
+                    }
+                    return true;
+                }
+
+                this.wobble += 0.1;
+                const angleToTarget = Math.atan2(this.targetY - this.y, this.targetX - this.x);
+                const noise = Math.sin(this.wobble) * (this.type === 'tiger' ? 1.5 : 0.5);
+                
+                this.x += Math.cos(angleToTarget + noise) * this.speed;
+                this.y += Math.sin(angleToTarget + noise) * this.speed;
+                this.rotation = angleToTarget;
+
+                const distToTarget = Math.hypot(this.x - this.targetX, this.y - this.targetY);
+                if (distToTarget < 10) {
+                    this.isBiting = true;
+                }
+                return true;
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                if (this.isBiting) {
+                    ctx.translate(Math.random()*4 - 2, Math.random()*4 - 2);
+                }
+                
+                ctx.rotate(this.rotation + Math.PI / 2); 
+
+                const wingFlap = Math.sin(Date.now() * 0.1) * 0.5;
+                
+                ctx.fillStyle = 'rgba(200, 200, 255, 0.6)';
+                ctx.beginPath();
+                ctx.ellipse(-10, 5, 20, 8, wingFlap, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(10, 5, 20, 8, -wingFlap, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (this.type === 'tiger') {
+                    ctx.fillStyle = '#000000';
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 8, 20, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillRect(-6, -10, 12, 3);
+                    ctx.fillRect(-6, 0, 12, 3);
+                    ctx.fillRect(-6, 10, 12, 3);
+                } else {
+                    ctx.fillStyle = '#5D4037';
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 8, 20, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                ctx.fillStyle = 'black';
+                ctx.beginPath();
+                ctx.arc(0, -18, 6, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = 'black';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(0, -22);
+                ctx.lineTo(0, -35);
+                ctx.stroke();
+
+                if (this.isBiting) {
+                    ctx.fillStyle = 'red';
+                    ctx.beginPath();
+                    ctx.arc(-2, -20, 2, 0, Math.PI * 2);
+                    ctx.arc(2, -20, 2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        class BiteMark {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.life = 100;
+                this.size = 0;
+            }
+            update() {
+                if (this.size < 10) this.size += 1;
+                this.life -= 0.5;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = Math.max(0, this.life / 100);
+                ctx.fillStyle = 'rgba(255, 0, 0, 0.4)';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(255, 0, 0, 0.6)';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        /**
+         * LOGIQUE DE JEU
+         */
+        
+        function createBiteMark(x, y) {
+            biteMarks.push(new BiteMark(x, y));
+        }
+
+        function spawnMosquito() {
+            const tigerChance = Math.min(0.8, 0.1 + (score / 100));
+            const type = Math.random() < tigerChance ? 'tiger' : 'normal';
+            mosquitoes.push(new Mosquito(type));
+        }
+
+        function triggerIrritation(amount) {
+            irritation = Math.min(MAX_IRRITATION, irritation + amount);
+            updateHUD();
+            
+            const overlay = document.createElement('div');
+            overlay.style.position = 'absolute';
+            overlay.style.top = '0';
+            overlay.style.left = '0';
+            overlay.style.width = '100%';
+            overlay.style.height = '100%';
+            overlay.style.background = 'rgba(255, 0, 0, 0.3)';
+            overlay.style.pointerEvents = 'none';
+            overlay.style.zIndex = '5';
+            document.body.appendChild(overlay);
+            setTimeout(() => overlay.remove(), 200);
+
+            if (irritation >= MAX_IRRITATION) {
+                endGame();
+            }
+        }
+
+        function playSound(type) {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return;
+                
+                const actx = new AudioContext();
+                const osc = actx.createOscillator();
+                const gain = actx.createGain();
+                
+                osc.connect(gain);
+                gain.connect(actx.destination);
+
+                if (type === 'splat') {
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(150, actx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(40, actx.currentTime + 0.1);
+                    gain.gain.setValueAtTime(0.5, actx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, actx.currentTime + 0.1);
+                    osc.start();
+                    osc.stop(actx.currentTime + 0.1);
+                } else if (type === 'bite') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(800, actx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(200, actx.currentTime + 0.3);
+                    gain.gain.setValueAtTime(0.3, actx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0, actx.currentTime + 0.3);
+                    osc.start();
+                    osc.stop(actx.currentTime + 0.3);
+                } else if (type === 'trap') {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(400, actx.currentTime);
+                    osc.frequency.linearRampToValueAtTime(50, actx.currentTime + 1.0);
+                    gain.gain.setValueAtTime(0.3, actx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0, actx.currentTime + 1.0);
+                    osc.start();
+                    osc.stop(actx.currentTime + 1.0);
+                }
+            } catch (e) { }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 8; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+            particles.push(new Splat(x, y));
+        }
+
+        function handleClick(e) {
+            if (gameState !== 'PLAYING') return;
+
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            const x = clientX - rect.left;
+            const y = clientY - rect.top;
+
+            let hit = false;
+            for (let i = mosquitoes.length - 1; i >= 0; i--) {
+                const m = mosquitoes[i];
+                const dist = Math.hypot(m.x - x, m.y - y);
+                
+                if (dist < m.size * 2.5) {
+                    createExplosion(m.x, m.y, m.type === 'tiger' ? '#000' : '#5D4037');
+                    score += m.type === 'tiger' ? 5 : 1;
+                    if (m.type === 'tiger') tigerCount++;
+                    mosquitoes.splice(i, 1);
+                    hit = true;
+                    playSound('splat');
+                }
+            }
+            updateHUD();
+        }
+
+        function activateTrap() {
+            if (trapCooldown > 0 || gameState !== 'PLAYING') return;
+            
+            playSound('trap');
+            trapActive = true;
+            trapCooldown = TRAP_MAX_COOLDOWN;
+            
+            const icon = document.getElementById('trapIcon');
+            if (icon) {
+                icon.style.transform = "rotate(720deg)";
+                setTimeout(() => icon.style.transform = "rotate(0deg)", 1000);
+            }
+
+            vortexLayer.style.display = 'flex';
+            setTimeout(() => vortexLayer.style.display = 'none', 1000);
+
+            mosquitoes.forEach(m => {
+                suckedMosquitoes.push(new SuckedMosquito(m.x, m.y, m.type));
+                score += 2; 
+                if (m.type === 'tiger') tigerCount++;
+            });
+            mosquitoes = []; 
+            updateHUD();
+        }
+
+        function updateHUD() {
+            scoreDisplay.textContent = score;
+            const pct = (irritation / MAX_IRRITATION) * 100;
+            irritationBar.style.width = `${pct}%`;
+            
+            if (pct > 70) irritationBar.style.background = '#ef4444'; 
+            else if (pct > 30) irritationBar.style.background = '#eab308'; 
+            else irritationBar.style.background = '#4ade80'; 
+        }
+
+        function gameLoop(timestamp) {
+            if (gameState !== 'PLAYING') return;
+            
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // --- FOND COULEUR PEAU ---
+            const gradient = ctx.createRadialGradient(
+                canvas.width/2, canvas.height/2, 100,
+                canvas.width/2, canvas.height/2, Math.max(canvas.width, canvas.height)
+            );
+            gradient.addColorStop(0, '#fce3d6'); 
+            gradient.addColorStop(1, '#e6c2ad'); 
+            
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            spawnTimer -= deltaTime;
+            if (spawnTimer <= 0) {
+                spawnMosquito();
+                const baseSpawnRate = 1000;
+                const reduction = Math.min(800, score * 10);
+                spawnTimer = Math.max(200, baseSpawnRate - reduction);
+                difficultyMultiplier = 1 + (score / 100);
+            }
+
+            if (trapCooldown > 0) {
+                trapCooldown -= deltaTime;
+                const fillPct = 100 - ((trapCooldown / TRAP_MAX_COOLDOWN) * 100);
+                trapFill.style.height = `${fillPct}%`;
+                trapBtn.disabled = true;
+            } else {
+                trapFill.style.height = '100%';
+                trapBtn.disabled = false;
+            }
+
+            // --- DESSIN ENTITÉS ---
+            for (let i = biteMarks.length - 1; i >= 0; i--) {
+                const b = biteMarks[i];
+                b.update();
+                b.draw(ctx);
+                if (b.life <= 0) biteMarks.splice(i, 1);
+            }
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                p.draw(ctx);
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+            for (let i = suckedMosquitoes.length - 1; i >= 0; i--) {
+                const sm = suckedMosquitoes[i];
+                const alive = sm.update();
+                sm.draw(ctx);
+                if (!alive) suckedMosquitoes.splice(i, 1);
+            }
+            for (let i = mosquitoes.length - 1; i >= 0; i--) {
+                const m = mosquitoes[i];
+                const active = m.update();
+                if (!active) {
+                    mosquitoes.splice(i, 1);
+                } else {
+                    m.draw(ctx);
+                }
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            score = 0;
+            tigerCount = 0;
+            irritation = 0;
+            mosquitoes = [];
+            particles = [];
+            biteMarks = [];
+            suckedMosquitoes = [];
+            trapCooldown = 0;
+            difficultyMultiplier = 1;
+            gameState = 'PLAYING';
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            uiLayer.classList.remove('hidden');
+            
+            updateHUD();
+            lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function endGame() {
+            gameState = 'GAMEOVER';
+            finalScoreDisplay.textContent = score;
+            
+            tigerCountDisplay.textContent = tigerCount;
+            const eggs = tigerCount * 750;
+            eggsAvoidedDisplay.textContent = eggs.toLocaleString();
+
+            // Hide AI box from previous run
+            const aiBox = document.getElementById('aiContentBox');
+            if (aiBox) aiBox.style.display = 'none';
+
+            uiLayer.classList.add('hidden');
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        window.addEventListener('mousedown', handleClick);
+        window.addEventListener('touchstart', (e) => {
+            handleClick(e);
+        }, {passive: false});
+
+        document.getElementById('startBtn').addEventListener('click', startGame);
+        document.getElementById('restartBtn').addEventListener('click', startGame);
+        
+        trapBtn.addEventListener('mousedown', (e) => { e.stopPropagation(); activateTrap(); });
+        trapBtn.addEventListener('touchstart', (e) => { e.stopPropagation(); activateTrap(); });
+
+    </script>
+</body>
+</html>
